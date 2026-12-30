@@ -11,6 +11,7 @@ Lightweight Windows tray tool for automatic proxy switching, VPN launch and RDP 
 - **Auto-detection** – detects the current network (office/home office) by subnet and switches proxy settings automatically
 - **Proxy management** – enables/disables Windows proxy via registry (HKCU), no admin rights required
 - **VPN launch** – starts OpenVPN GUI and waits for connection before launching RDP
+- **Connect on demand** – VPN and RDP start only when the user clicks "Arbeitsplatz starten"; automatic connect after program start is an option in the settings (off by default)
 - **RDP launch** – starts the correct `.rdp` file depending on location (office vs. home office)
 - **VPN profile check** – before connecting, verifies that the OpenVPN profile exists exactly once (global and user config folders, including subfolders)
 - **Tunnel check** – verifies RDP host reachability on port 3389 before connecting; if it fails, a dialog offers "connect anyway"

@@ -1,5 +1,7 @@
 // ============================================
-// LoginPilot v3.5 - Proxy, VPN & Arbeitsplatz Manager
+// LoginPilot v3.6 - Proxy, VPN & Arbeitsplatz Manager
+// v3.6: Automatisches Verbinden nach dem Programmstart ist jetzt eine Einstellung (Standard: aus).
+//       Nach einem Neustart wird erst verbunden, wenn der Nutzer "Arbeitsplatz starten" klickt.
 // v3.5: Protokoll (loginpilot.log), Updater neu (wiederholte Pruefung, Proxy-Fallback, SHA-256,
 //       Schreibrechte-Pruefung, sicherer Neustart), OpenVPN-Profilpruefung vor dem Connect,
 //       Meldung bei nicht erreichbarem RDP-Host, Selbsttest (/selftest), /updatecheck
@@ -57,6 +59,7 @@ namespace LoginPilot
     {
         public List<ProxyProfile> Profiles { get; set; }
         public bool AutoDetectOnStart { get; set; }
+        public bool AutoConnectOnStart { get; set; }
         public bool ConfigLocked { get; set; }
         public string LogoFile { get; set; }
         public string LastMode { get; set; }
@@ -74,6 +77,7 @@ namespace LoginPilot
         {
             Profiles = new List<ProxyProfile>();
             AutoDetectOnStart = true;
+            AutoConnectOnStart = false; // fehlt in alten Configs -> aus
             ConfigLocked = false;
             LogoFile = "";
             LastMode = "auto";
@@ -455,7 +459,7 @@ namespace LoginPilot
     // Die EXE wird nur ersetzt, wenn ihr SHA-256 zu LoginPilot.exe.sha256 passt.
     public static class AutoUpdater
     {
-        public const string CurrentVersion = "3.5";
+        public const string CurrentVersion = "3.6";
         const string DefaultBaseUrl = "https://raw.githubusercontent.com/eyeCatcher77/LoginPilot/main/";
         public const string TestUrlEnv = "LOGINPILOT_UPDATE_URL";
         const int SmallTimeoutMs = 15000;
@@ -1420,7 +1424,7 @@ namespace LoginPilot
         SButton _btnAdd, _btnRemove, _btnSave, _btnBack, _btnBrowseLogo;
         Label _lblAutostartHint;
         CheckBox _chkUserAutostart;
-        CheckBox _chkAutoDetect, _chkLockConfig, _chkAutostart, _chkStartMin, _chkEnableRdp, _chkEnableVpn, _chkHomeOffice;
+        CheckBox _chkAutoDetect, _chkAutoConnect, _chkLockConfig, _chkAutostart, _chkStartMin, _chkEnableRdp, _chkEnableVpn, _chkHomeOffice;
         TextBox _txtName, _txtServer, _txtPort, _txtExceptions, _txtSubnet, _txtRdp, _txtLogo, _txtRdpOff, _txtVpnCmd, _txtVpnArgs;
         Panel _pnlRdpSettings, _pnlVpnSettings;
 
@@ -1940,6 +1944,8 @@ namespace LoginPilot
             var fc = new Font("Segoe UI", 9f);
             _chkAutoDetect = new CheckBox { Text = "  Standort beim Start automatisch erkennen", Location = new Point(M, y), Size = new Size(SCW, 22), ForeColor = Clr.T1, Font = fc, BackColor = Clr.Bg, Checked = _cfg.AutoDetectOnStart };
             _cfgPage.Controls.Add(_chkAutoDetect); y += 24;
+            _chkAutoConnect = new CheckBox { Text = "  Nach dem Start automatisch verbinden (Arbeitsplatz starten)", Location = new Point(M, y), Size = new Size(SCW, 22), ForeColor = Clr.T1, Font = fc, BackColor = Clr.Bg, Checked = _cfg.AutoConnectOnStart };
+            _cfgPage.Controls.Add(_chkAutoConnect); y += 24;
 
             bool taskInstalled = AutostartManager.IsInstalled();
             _chkUserAutostart = new CheckBox { Text = "  Autostart f\u00fcr diesen Benutzer (ohne Adminrechte)", Location = new Point(M, y), Size = new Size(SCW, 22), ForeColor = Clr.T1, Font = fc, BackColor = Clr.Bg, Checked = AutostartManager.IsUserAutostartEnabled() };
@@ -2635,6 +2641,7 @@ namespace LoginPilot
                 p.IsHomeOffice = _chkHomeOffice.Checked;
             }
             _cfg.AutoDetectOnStart = _chkAutoDetect.Checked;
+            _cfg.AutoConnectOnStart = _chkAutoConnect.Checked;
             _cfg.ConfigLocked = _chkLockConfig.Checked;
             _cfg.StartMinimized = _chkStartMin.Checked;
             _cfg.LogoFile = _txtLogo.Text.Trim();
@@ -2901,7 +2908,14 @@ namespace LoginPilot
             // NICHT nach Standby/Aufklappen oder spaeteren Netzwerkwechseln. Sonst startet der Nutzer
             // die Verbindung selbst ueber "Arbeitsplatz starten".
             bool startupWindow = (DateTime.UtcNow - _appStartUtc).TotalSeconds < 120;
-            if (_cfg.EnableRdp && startupWindow && !_startupAutoLaunchDone
+            if (_cfg.EnableRdp && startupWindow && !_startupAutoLaunchDone && !_cfg.AutoConnectOnStart
+                && !ProxyManager.IsEnabled() && !_wtsConnected && !_rdpLaunchInProgress)
+            {
+                // Einstellung aus (Standard): nicht verbinden, nur einmal protokollieren
+                _startupAutoLaunchDone = true;
+                Log.Write("Verbindung", "Kein automatischer Start nach Programmstart (Einstellung aus)");
+            }
+            if (_cfg.EnableRdp && startupWindow && !_startupAutoLaunchDone && _cfg.AutoConnectOnStart
                 && !ProxyManager.IsEnabled() && !_wtsConnected && !_rdpLaunchInProgress)
             {
                 _startupAutoLaunchDone = true;
