@@ -1,5 +1,8 @@
 // ============================================
-// LoginPilot v3.6 - Proxy, VPN & Arbeitsplatz Manager
+// LoginPilot v3.7 - Proxy, VPN & Arbeitsplatz Manager
+// v3.7: Knopf "Trennen" (VPN beenden) neben "Arbeitsplatz starten" und im Tray; Doppelklick holt das
+//       Fenster einer laufenden Instanz sofort; PIN-Fenster von OpenVPN wird erkannt (kein doppelter
+//       Connect-Befehl); Protokoll verliert keine Zeilen mehr, wenn zwei Instanzen gleichzeitig schreiben.
 // v3.6: Automatisches Verbinden nach dem Programmstart ist jetzt eine Einstellung (Standard: aus).
 //       Nach einem Neustart wird erst verbunden, wenn der Nutzer "Arbeitsplatz starten" klickt.
 // v3.5: Protokoll (loginpilot.log), Updater neu (wiederholte Pruefung, Proxy-Fallback, SHA-256,
@@ -426,7 +429,18 @@ namespace LoginPilot
                     RotateIfNeeded(p, MaxBytes);
                     string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
                         + " [" + area + "] " + text + Environment.NewLine;
-                    File.AppendAllText(p, line, new System.Text.UTF8Encoding(false));
+                    byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(line);
+                    // Zweite Instanz kann gleichzeitig schreiben: kurz erneut versuchen statt die Zeile zu verlieren
+                    for (int versuch = 0; versuch < 10; versuch++)
+                    {
+                        try
+                        {
+                            using (var fs = new FileStream(p, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                                fs.Write(bytes, 0, bytes.Length);
+                            break;
+                        }
+                        catch (IOException) { System.Threading.Thread.Sleep(50); }
+                    }
                 }
             }
             catch { }
@@ -459,7 +473,7 @@ namespace LoginPilot
     // Die EXE wird nur ersetzt, wenn ihr SHA-256 zu LoginPilot.exe.sha256 passt.
     public static class AutoUpdater
     {
-        public const string CurrentVersion = "3.6";
+        public const string CurrentVersion = "3.7";
         const string DefaultBaseUrl = "https://raw.githubusercontent.com/eyeCatcher77/LoginPilot/main/";
         public const string TestUrlEnv = "LOGINPILOT_UPDATE_URL";
         const int SmallTimeoutMs = 15000;
@@ -1412,6 +1426,7 @@ namespace LoginPilot
         bool _isFirstStart;
         NotifyIcon _tray;
         ContextMenuStrip _trayMenu;
+        SButton _btnTrennen;
         Icon _appIcon;
 
         Panel _mainPage, _cfgPage, _statusIndicator;
@@ -1644,7 +1659,7 @@ namespace LoginPilot
 
             if (showRdp)
             {
-                _btnWts.Top = y; y += 50;
+                _btnWts.Top = y; _btnTrennen.Top = y; y += 50;
                 _lblWtsInfo.Top = y; y += 28;
             }
 
@@ -1697,6 +1712,10 @@ namespace LoginPilot
             {
                 _trayMenu.Items.Add(new ToolStripSeparator());
                 _trayMenu.Items.Add("\u25b6  Arbeitsplatz starten", null, (s, e) => { Log.Write("Verbindung", "Tray: Arbeitsplatz starten"); LaunchWts(); });
+            }
+            if (_cfg.EnableVpn)
+            {
+                _trayMenu.Items.Add("\u23cf  VPN trennen", null, (s, e) => DisconnectVpn("Tray"));
             }
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add("Protokoll \u00f6ffnen", null, (s, e) => OpenLog());
@@ -1799,6 +1818,21 @@ namespace LoginPilot
             _btnWts.Click += _wtsClickHandler;
             _mainPage.Controls.Add(_btnWts);
 
+            // Trennen (nur sichtbar, solange das VPN steht)
+            _btnTrennen = new SButton
+            {
+                Text = "\u23cf  Trennen",
+                Location = new Point(M + CW - 110, 498),
+                Size = new Size(110, 44),
+                BgNormal = Clr.Card,
+                BgHover = Clr.CardHi,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Visible = false
+            };
+            _btnTrennen.SetTooltip("VPN-Verbindung beenden");
+            _btnTrennen.Click += (sn, ev) => DisconnectVpn("Knopf");
+            _mainPage.Controls.Add(_btnTrennen);
+
             _lblWtsInfo = AL("", new Font("Segoe UI", 8.5f), Clr.T2, M, 548);
             _lblWtsInfo.AutoSize = false; _lblWtsInfo.Size = new Size(CW, 20); _lblWtsInfo.TextAlign = ContentAlignment.MiddleCenter;
             _mainPage.Controls.Add(_lblWtsInfo);
@@ -1888,7 +1922,7 @@ namespace LoginPilot
             _cfgPage.Controls.Add(AL("Ausnahmen (Semikolon-getrennt)", fl, Clr.T2, M, y));
             _txtExceptions = TB(M, y + 19, SCW); _cfgPage.Controls.Add(_txtExceptions); y += sp;
 
-            _cfgPage.Controls.Add(AL("Subnetz-Prefix (z.B. 192.168.151.)", fl, Clr.T2, M, y));
+            _cfgPage.Controls.Add(AL("Subnetz-Prefix (z.B. 192.168.1.)", fl, Clr.T2, M, y));
             _txtSubnet = TB(M, y + 19, SCW); _cfgPage.Controls.Add(_txtSubnet); y += sp;
 
             _cfgPage.Controls.Add(AL("RDP-Datei f\u00fcr diesen Standort", fl, Clr.Org, M, y));
@@ -2285,6 +2319,11 @@ namespace LoginPilot
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+        delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
 
         // Holt ein sichtbares OpenVPN-Fenster nach vorn. true = Fenster gefunden.
         bool BringOpenVpnToFront()
@@ -2294,16 +2333,28 @@ namespace LoginPilot
             {
                 string exeName = Path.GetFileNameWithoutExtension(_cfg.VpnCommand);
                 var procs = System.Diagnostics.Process.GetProcessesByName(exeName);
-                foreach (var p in procs)
+                var pids = new System.Collections.Generic.HashSet<uint>();
+                foreach (var p in procs) { pids.Add((uint)p.Id); p.Dispose(); }
+                if (pids.Count == 0) return false;
+                // Das PIN-/Anmeldefenster der OpenVPN-GUI ist ein eigenes Fenster und nicht immer das
+                // MainWindowHandle des Prozesses: alle sichtbaren Hauptfenster des Prozesses pruefen.
+                IntPtr ziel = IntPtr.Zero;
+                EnumWindows((h, l) =>
                 {
-                    if (p.MainWindowHandle != IntPtr.Zero)
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    if (pids.Contains(pid) && IsWindowVisible(h) && GetWindow(h, 4 /* GW_OWNER */) == IntPtr.Zero)
                     {
-                        if (IsIconic(p.MainWindowHandle))
-                            ShowWindow(p.MainWindowHandle, 9); // SW_RESTORE
-                        SetForegroundWindow(p.MainWindowHandle);
-                        found = true;
+                        ziel = h;
+                        return false; // erstes Fenster genuegt
                     }
-                    p.Dispose();
+                    return true;
+                }, IntPtr.Zero);
+                if (ziel != IntPtr.Zero)
+                {
+                    if (IsIconic(ziel)) ShowWindow(ziel, 9); // SW_RESTORE
+                    SetForegroundWindow(ziel);
+                    found = true;
                 }
             }
             catch { }
@@ -2450,12 +2501,72 @@ namespace LoginPilot
             _btnWts.Enabled = true; // Immer klickbar!
             _btnWts.BgNormal = Clr.GrnD; _btnWts.BgHover = Clr.GrnHi;
             _btnWts.Text = "\u2713  VERBUNDEN \u2022 erneut \u25b6"; _btnWts.Invalidate();
+            UpdateTrennenButton();
             _lblWtsInfo.ForeColor = Clr.Grn;
             _lblWtsInfo.Text = "\u25b6 " + Path.GetFileName(rdpFile) + " gestartet";
         }
 
+        // Trennen-Knopf neben "Arbeitsplatz starten" ein-/ausblenden
+        void UpdateTrennenButton()
+        {
+            if (_btnTrennen == null || _btnWts == null) return;
+            // waehrend der VPN-Wartezeit ist der Hauptknopf schon "Abbrechen" -> dann kein zweiter Knopf
+            bool zeigen = _cfg.EnableRdp && _cfg.EnableVpn && _btnWts.Visible
+                && !_vpnWaitActive && NetDetect.IsVpnConnected();
+            _btnTrennen.Visible = zeigen;
+            int breite = zeigen ? CW - 116 : CW;
+            if (_btnWts.Width != breite) { _btnWts.Width = breite; _btnWts.Invalidate(); }
+        }
+
+        // VPN ueber die OpenVPN-GUI beenden (gleicher Weg wie beim Verbinden)
+        void DisconnectVpn(string quelle)
+        {
+            Log.Write("Verbindung", "Klick: Trennen (" + quelle + ")");
+            if (_rdpLaunchInProgress) EndLaunch("VPN-Verbindung abgebrochen", Clr.T2, false);
+            string profil = VpnProfiles.ExtractProfileName(_cfg.VpnArgs);
+            string arg = string.IsNullOrEmpty(profil) ? "--command disconnect_all" : "--command disconnect \"" + profil + "\"";
+            try
+            {
+                if (string.IsNullOrEmpty(_cfg.VpnCommand) || !File.Exists(_cfg.VpnCommand))
+                    throw new FileNotFoundException("VPN-Programm nicht gefunden: " + _cfg.VpnCommand);
+                var psi = new System.Diagnostics.ProcessStartInfo();
+                psi.FileName = _cfg.VpnCommand;
+                psi.Arguments = arg;
+                psi.UseShellExecute = true;
+                System.Diagnostics.Process.Start(psi);
+                Log.Write("Verbindung", "Trennen-Befehl gesendet: " + arg);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Verbindung", "Trennen fehlgeschlagen: " + Log.Describe(ex));
+                _lblWtsInfo.ForeColor = Clr.Red;
+                _lblWtsInfo.Text = "\u26a0 Trennen fehlgeschlagen";
+                NotifyTray("Trennen fehlgeschlagen");
+                return;
+            }
+            _wtsConnected = false;
+            ResetWtsButton();
+            _lblWtsInfo.ForeColor = Clr.T2;
+            _lblWtsInfo.Text = "\u23f3 VPN wird getrennt...";
+            // Status nach kurzer Zeit neu lesen (Adapter braucht einen Moment)
+            int runden = 0;
+            var t = new Timer { Interval = 1500 };
+            t.Tick += (s, e) =>
+            {
+                runden++;
+                if (!NetDetect.IsVpnConnected() || runden >= 8)
+                {
+                    t.Stop(); t.Dispose();
+                    Log.Write("Verbindung", NetDetect.IsVpnConnected() ? "VPN nach 12 s noch verbunden" : "VPN getrennt");
+                    RefreshStatus(); UpdateTrayIcon(); UpdateWtsInfo();
+                }
+            };
+            t.Start();
+        }
+
         void UpdateWtsInfo()
         {
+            UpdateTrennenButton();
             if (!_cfg.EnableRdp) { _lblWtsInfo.Text = ""; return; }
             if (_rdpLaunchInProgress) return; // laufenden Verbindungsvorgang nicht ueberschreiben
             if (!_wtsConnected) ResetWtsButton();
@@ -3053,6 +3164,21 @@ namespace LoginPilot
                 // Run-Eintrag und geplante Aufgabe koennen beide starten: zweite Instanz still beenden
                 Log.Write("Start", "Zweite Instanz (/autostart) still beendet");
                 return 0;
+            }
+            if (!owned && !updated && SignalShowWindow())
+            {
+                // Laufende Instanz (ab 3.5) hat das Fenster geholt. Kurz pruefen, ob sie sich gerade beendet;
+                // dann normal starten statt ohne LoginPilot dazustehen.
+                bool frei;
+                try { frei = _mutex.WaitOne(1500, false); }
+                catch (System.Threading.AbandonedMutexException) { frei = true; }
+                if (!frei)
+                {
+                    Log.Write("Start", "Andere Instanz laeuft bereits, Fenster der laufenden Instanz angefordert");
+                    return 0;
+                }
+                owned = true;
+                Log.Write("Start", "Laufende Instanz hat sich beendet, starte normal");
             }
             if (!owned)
             {

@@ -12,6 +12,7 @@ Lightweight Windows tray tool for automatic proxy switching, VPN launch and RDP 
 - **Proxy management** – enables/disables Windows proxy via registry (HKCU), no admin rights required
 - **VPN launch** – starts OpenVPN GUI and waits for connection before launching RDP
 - **Connect on demand** – VPN and RDP start only when the user clicks "Arbeitsplatz starten"; automatic connect after program start is an option in the settings (off by default)
+- **Disconnect** – "Trennen" next to the workplace button (and "VPN trennen" in the tray menu) ends the VPN connection via OpenVPN GUI
 - **RDP launch** – starts the correct `.rdp` file depending on location (office vs. home office)
 - **VPN profile check** – before connecting, verifies that the OpenVPN profile exists exactly once (global and user config folders, including subfolders)
 - **Tunnel check** – verifies RDP host reachability on port 3389 before connecting; if it fails, a dialog offers "connect anyway"
@@ -65,7 +66,7 @@ Each profile defines a location:
 | Proxy Server | Proxy hostname or IP |
 | Port | Proxy port (default: 3128) |
 | Exceptions | Semicolon-separated bypass list |
-| Subnet Prefix | Used for auto-detection (e.g. `192.168.151.`) |
+| Subnet Prefix | Used for auto-detection (e.g. `192.168.1.`) |
 | RDP File | `.rdp` file for this location (optional) |
 | HomeOffice | If checked: proxy is disabled for this profile |
 
